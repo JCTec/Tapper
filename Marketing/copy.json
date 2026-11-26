@@ -53,33 +53,58 @@
   "targets": [
     {
       "id": "iPhone-6.9",
-      "displayName": "iPhone 6.9-inch",
+      "displayName": "iPhone with Dynamic Island (large display)",
       "width": 1320,
       "height": 2868,
-      "sourceDevice": "iPhone 16 Pro Max",
+      "captureName": "iPhone 17 Pro Max",
+      "requirement": "Optional: smaller iPhone sizes are scaled from it, and it replaces the iPhone with Face ID (large) 6.5-inch set.",
       "plainDirectory": "iPhone-6.9-plain",
       "showcaseDirectory": "iPhone-6.9-showcase",
-      "style": "iphone",
-      "mirrorsToLegacyCaptures": true
+      "frameCorner": 0.08,
+      "readmeArtwork": true
     },
     {
-      "id": "iPhone-6.5",
-      "displayName": "iPhone 6.5-inch",
-      "width": 1242,
-      "height": 2688,
-      "sourceDevice": "iPhone 11 Pro Max",
-      "plainDirectory": "iPhone-6.5-plain",
-      "showcaseDirectory": "iPhone-6.5-showcase",
-      "style": "iphone"
+      "id": "iPhone-6.3",
+      "displayName": "iPhone with Dynamic Island (medium display)",
+      "width": 1206,
+      "height": 2622,
+      "captureName": "iPhone 17 Pro",
+      "requirement": "Required: App Store Connect needs at least one screenshot for this display.",
+      "plainDirectory": "iPhone-6.3-plain",
+      "showcaseDirectory": "iPhone-6.3-showcase",
+      "frameCorner": 0.08
+    },
+    {
+      "id": "iPhone-Duo-outer",
+      "displayName": "iPhone Duo outer display",
+      "width": 1398,
+      "height": 2034,
+      "captureName": "iPhone Duo",
+      "requirement": "Required from April 2027 for apps built with the iOS 27.1 SDK or later. Uploading it adds the \"made for iPhone Duo\" badge.",
+      "plainDirectory": "iPhone-Duo-outer-plain",
+      "showcaseDirectory": "iPhone-Duo-outer-showcase",
+      "frameCorner": 0.075
+    },
+    {
+      "id": "iPhone-Duo-inner",
+      "displayName": "iPhone Duo inner display",
+      "width": 2007,
+      "height": 2853,
+      "captureName": "iPhone Duo inner",
+      "requirement": "Required from April 2027 for apps built with the iOS 27.1 SDK or later. Captured by hand into AppStoreSimulatorCaptures/: see \"iPhone Duo inner screen\" in docs/SCREENSHOTS.md.",
+      "plainDirectory": "iPhone-Duo-inner-plain",
+      "showcaseDirectory": "iPhone-Duo-inner-showcase",
+      "frameCorner": 0.05
     },
     {
       "id": "iPad-13",
       "displayName": "iPad 13-inch",
       "width": 2064,
       "height": 2752,
-      "sourceDevice": "iPad Pro 13-inch (M4)",
+      "captureName": "iPad Pro 13-inch (M5)",
+      "requirement": "Required because Tapper runs on iPad; other iPad sizes are scaled from it.",
       "showcaseDirectory": "iPad-13-previews",
-      "style": "ipad",
+      "frameCorner": 0.035,
       "limit": 3
     }
   ]

@@ -86,12 +86,12 @@ three demo counters used for marketing screenshots. See
 Screenshots and the branded App Store artwork are generated, never hand-made:
 
 ```sh
-bundle exec fastlane screenshots   # capture on 3 devices, then render
+bundle exec fastlane screenshots   # capture on 4 devices, then render
 bundle exec fastlane marketing     # re-render from existing captures
 ```
 
-`fastlane snapshot` captures on an iPhone 16 Pro Max, iPhone 11 Pro Max, and
-iPad Pro 13-inch — each already at an App Store upload size — and
+`fastlane snapshot` captures on an iPhone 17 Pro Max, iPhone 17 Pro, iPhone Duo,
+and iPad Pro 13-inch (M5), each already at an App Store upload size, and
 `Scripts/generate_appstore_assets.swift` renders the captioned frames into
 `AppStoreAssets/` plus the artwork in `docs/assets/`. All captions, palettes,
 and device targets live in [`Marketing/copy.json`](Marketing/copy.json). See

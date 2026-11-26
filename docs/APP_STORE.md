@@ -137,9 +137,16 @@ uploads; the `-plain` sets are bare screenshots kept as a fallback.
 
 | Display | Directory | Size | Count |
 | --- | --- | --- | --- |
-| 6.9-inch iPhone | `iPhone-6.9-showcase/` | 1320 × 2868 | 4 |
-| 6.5-inch iPhone | `iPhone-6.5-showcase/` | 1242 × 2688 | 4 |
+| iPhone with Dynamic Island (large) | `iPhone-6.9-showcase/` | 1320 × 2868 | 4 |
+| iPhone with Dynamic Island (medium), required | `iPhone-6.3-showcase/` | 1206 × 2622 | 4 |
+| iPhone Duo outer | `iPhone-Duo-outer-showcase/` | 1398 × 2034 | 4 |
+| iPhone Duo inner | `iPhone-Duo-inner-showcase/` | 2007 × 2853 | 4 |
 | 13-inch iPad | `iPad-13-previews/` | 2064 × 2752 | 3 |
+
+The iPhone Duo sets are required from April 2027 for builds made with the iOS
+27.1 SDK or later, and uploading them adds the "made for iPhone Duo" badge. The
+inner-display captures are taken by hand; see
+[SCREENSHOTS.md](SCREENSHOTS.md#iphone-duo-inner-screen).
 
 Captions, in order — these are generated from `Marketing/copy.json`:
 

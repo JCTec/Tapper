@@ -11,6 +11,10 @@
 // Captions, palettes, and device targets all come from Marketing/copy.json.
 // Run it from the repository root, or set TAPPER_PROJECT_ROOT.
 //
+// Every target renders on its own. A target whose captures are missing is
+// skipped, the others are still written, and the run exits 1 at the end with
+// a warning per missing size.
+//
 // Environment overrides:
 //   TAPPER_PROJECT_ROOT   repository root (default: current directory)
 //   SCREENSHOT_INPUT_DIR  where raw captures live (default: search order below)
@@ -19,6 +23,10 @@
 
 import AppKit
 import Foundation
+
+// Line-buffer stdout so progress lines and stderr warnings interleave in the
+// order they happen, including when fastlane captures the output.
+setvbuf(stdout, nil, _IOLBF, 0)
 
 // MARK: - Paths
 
@@ -78,16 +86,28 @@ struct MarketingCopy: Decodable {
         let displayName: String
         let width: CGFloat
         let height: CGFloat
-        let sourceDevice: String
+        /// File-name prefix of the raw capture: `<captureName>-<screenshot id>.png`.
+        /// For simulator captures it is the simulator name; by-hand captures
+        /// (such as "iPhone Duo inner") use any name that is not a simulator.
+        let captureName: String
+        /// Why App Store Connect needs this size. Printed when the size is
+        /// missing and written into the generated README.
+        let requirement: String
         let plainDirectory: String?
         let showcaseDirectory: String
-        let style: String
+        /// Corner radius of the framed screen, as a fraction of its width.
+        let frameCorner: CGFloat
         let limit: Int?
-        let mirrorsToLegacyCaptures: Bool?
+        /// The target whose captures feed the README hero and feature strip.
+        let readmeArtwork: Bool?
 
         var size: NSSize { NSSize(width: width, height: height) }
         var acceptedDimensions: String { "\(Int(width))x\(Int(height))" }
-        var isIPad: Bool { style == "ipad" }
+        var captureFilenamePattern: String { "\(captureName)-<id>.png" }
+
+        func captureFilename(for screenshot: Screenshot) -> String {
+            "\(captureName)-\(screenshot.id).png"
+        }
     }
 
     let app: App
@@ -116,10 +136,17 @@ func gradient(_ value: MarketingCopy.Gradient) throws -> NSGradient? {
     NSGradient(starting: try color(value.top), ending: try color(value.bottom))
 }
 
+func message(_ error: Error) -> String {
+    (error as? GenerationError)?.message ?? error.localizedDescription
+}
+
+func warn(_ text: String) {
+    FileHandle.standardError.write(Data("warning: \(text)\n".utf8))
+}
+
 /// Reports the problem and stops, rather than letting Swift dump a stack trace.
 func fail(_ error: Error) -> Never {
-    let message = (error as? GenerationError)?.message ?? error.localizedDescription
-    FileHandle.standardError.write(Data("error: \(message)\n".utf8))
+    FileHandle.standardError.write(Data("error: \(message(error))\n".utf8))
     exit(1)
 }
 
@@ -138,33 +165,59 @@ let copy = loadCopy()
 
 // MARK: - Source resolution
 
-/// Resolution order: `$SCREENSHOT_INPUT_DIR`, then fastlane's snapshot output,
-/// then the committed captures. Fails loudly rather than guessing.
-func sourceURL(for screenshot: MarketingCopy.Screenshot, target: MarketingCopy.Target) throws -> URL {
-    var candidates: [URL] = []
-
+/// Directories searched for raw captures, in order: `$SCREENSHOT_INPUT_DIR`,
+/// fastlane's snapshot output, then the committed captures. Every directory
+/// uses the same `<captureName>-<id>.png` naming.
+var captureDirectories: [URL] {
+    var directories: [URL] = []
     if let override = environment["SCREENSHOT_INPUT_DIR"], !override.isEmpty {
-        let root = URL(fileURLWithPath: override, isDirectory: true)
-        candidates.append(root.appendingPathComponent("\(target.sourceDevice)-\(screenshot.id).png"))
-        candidates.append(root.appendingPathComponent(screenshot.plainFilename))
+        directories.append(URL(fileURLWithPath: override, isDirectory: true))
+    }
+    directories.append(fastlaneCaptureRoot)
+    directories.append(legacyCaptureRoot)
+    return directories
+}
+
+struct ResolvedCapture {
+    let item: MarketingCopy.Screenshot
+    let url: URL
+    let image: NSImage
+}
+
+/// Finds and loads every capture a target needs before anything is drawn, so a
+/// missing file never leaves a half-finished output folder behind.
+func resolveCaptures(for target: MarketingCopy.Target, items: [MarketingCopy.Screenshot]) throws -> [ResolvedCapture] {
+    let directories = captureDirectories
+    var resolved: [ResolvedCapture] = []
+    var missing: [String] = []
+
+    for item in items {
+        let filename = target.captureFilename(for: item)
+        let candidates = directories.map { $0.appendingPathComponent(filename) }
+        guard let match = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
+            missing.append(item.id)
+            continue
+        }
+        resolved.append(ResolvedCapture(item: item, url: match, image: try loadImage(match)))
     }
 
-    candidates.append(fastlaneCaptureRoot.appendingPathComponent("\(target.sourceDevice)-\(screenshot.id).png"))
-    candidates.append(legacyCaptureRoot.appendingPathComponent(screenshot.plainFilename))
-
-    if let match = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) {
-        return match
+    guard missing.isEmpty else {
+        let searched = directories.map { "    - \($0.path)" }.joined(separator: "\n")
+        throw GenerationError(message: """
+            No capture for \(missing.joined(separator: ", ")).
+              Looked for "\(target.captureFilenamePattern)" in:
+            \(searched)
+            """)
     }
+    return resolved
+}
 
-    let searched = candidates.map { "  - \($0.path)" }.joined(separator: "\n")
-    throw GenerationError(message: """
-        No capture found for "\(screenshot.id)" on \(target.displayName).
-
-        Looked in:
-        \(searched)
-
-        Capture fresh screenshots with `bundle exec fastlane screenshots`.
-        """)
+/// Pixel size of a capture, read from its bitmap rather than its point size.
+func pixelSize(of image: NSImage) -> NSSize {
+    guard let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 else {
+        return image.size
+    }
+    return NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
 }
 
 // MARK: - Drawing primitives
@@ -208,7 +261,7 @@ func drawText(
     color: NSColor,
     lineHeight: CGFloat,
     alignment: NSTextAlignment = .center
-) {
+) -> CGFloat {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = alignment
     paragraph.lineSpacing = 0
@@ -222,10 +275,13 @@ func drawText(
     ]
 
     let attributed = NSAttributedString(string: text, attributes: attributes)
-    let height = max(lineHeight * 2, attributed.boundingRect(
-        with: NSSize(width: width, height: 1000),
+    let measured = ceil(attributed.boundingRect(
+        with: NSSize(width: width, height: 10_000),
         options: [.usesLineFragmentOrigin, .usesFontLeading]
-    ).height + 20)
+    ).height)
+    // Draw into a slightly taller rect so descenders are never clipped, but
+    // report the measured height so the caller can stack the next element.
+    let height = max(lineHeight * 2, measured + 20)
     let rect = rectFromTop(
         canvas: canvas,
         x: alignment == .left ? 0 : (canvas.width - width) / 2,
@@ -234,6 +290,7 @@ func drawText(
         height: height
     )
     attributed.draw(in: rect)
+    return measured
 }
 
 func renderBitmap(size: NSSize, _ draw: () -> Void) throws -> NSBitmapImageRep {
@@ -266,9 +323,27 @@ func renderBitmap(size: NSSize, _ draw: () -> Void) throws -> NSBitmapImageRep {
     return bitmap
 }
 
+/// Saves without an alpha channel: App Store Connect rejects screenshots with
+/// transparency. Check with `sips -g hasAlpha <file>`, which should print `no`.
 func savePNG(_ bitmap: NSBitmapImageRep, to url: URL) throws {
-    guard let png = bitmap.representation(using: .png, properties: [:]) else {
-        throw GenerationError(message: "Could not encode \(url.path)")
+    guard let cgImage = bitmap.cgImage,
+          let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(
+              data: nil,
+              width: cgImage.width,
+              height: cgImage.height,
+              bitsPerComponent: 8,
+              bytesPerRow: 0,
+              space: sRGB,
+              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+          ) else {
+        throw GenerationError(message: "Could not flatten \(url.lastPathComponent)")
+    }
+    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+
+    guard let flat = context.makeImage(),
+          let png = NSBitmapImageRep(cgImage: flat).representation(using: .png, properties: [:]) else {
+        throw GenerationError(message: "Could not encode \(url.lastPathComponent)")
     }
     try png.write(to: url)
 }
@@ -343,6 +418,35 @@ func renderPlain(source: NSImage, target: MarketingCopy.Target, to url: URL) thr
     try savePNG(output, to: url)
 }
 
+/// One layout for every canvas shape. Geometry was designed on the 1320-wide
+/// iPhone canvas; text scales with the canvas width, capped so wide canvases
+/// (iPad, Duo inner) do not get oversized captions. The frame is as wide as the
+/// iPhone design allows and narrower on short canvases (iPad, Duo outer) so it
+/// always fits below the captions.
+struct Layout {
+    let canvas: NSSize
+
+    var scale: CGFloat { min(canvas.width / 1320, 1.45) }
+    func s(_ value: CGFloat) -> CGFloat { value * scale }
+
+    var top: CGFloat { canvas.height * 0.052 }
+    var bottomMargin: CGFloat { canvas.height * 0.045 }
+    var titleWidth: CGFloat { canvas.width * 0.85 }
+    var subtitleWidth: CGFloat { canvas.width * 0.80 }
+
+    func frame(below captionBottom: CGFloat, aspect: CGFloat) -> NSRect {
+        let available = canvas.height - captionBottom - bottomMargin
+        let width = min(canvas.width * 0.717, available * aspect)
+        return rectFromTop(
+            canvas: canvas,
+            x: (canvas.width - width) / 2,
+            y: captionBottom,
+            width: width,
+            height: width / aspect
+        )
+    }
+}
+
 @discardableResult
 func renderShowcase(
     source: NSImage,
@@ -351,81 +455,46 @@ func renderShowcase(
     to url: URL
 ) throws -> NSBitmapImageRep {
     let canvas = target.size
+    let layout = Layout(canvas: canvas)
     let titleColor = try color(item.titleColor)
     let subtitleColor = try color(item.subtitleColor)
     let background = try gradient(item.gradient)
-
-    // Geometry is expressed against the reference canvas each style was
-    // designed on, then scaled to whatever the target size is.
-    let reference: NSSize = target.isIPad
-        ? NSSize(width: 2064, height: 2752)
-        : NSSize(width: 1320, height: 2868)
-    let scale = min(canvas.width / reference.width, canvas.height / reference.height)
-
-    let titleSize: CGFloat = target.isIPad ? 132 : 92
-    let titleWidth: CGFloat = target.isIPad ? 1660 : 1060
-    let titleLineHeight: CGFloat = target.isIPad ? 150 : 106
-    let subtitleTopY: CGFloat = target.isIPad ? 325 : 270
-    let subtitleSize: CGFloat = target.isIPad ? 62 : 44
-    let subtitleWidth: CGFloat = target.isIPad ? 1580 : 1040
-    let subtitleLineHeight: CGFloat = target.isIPad ? 78 : 56
-    let insetWidth: CGFloat = 946
-    let insetTopY: CGFloat = target.isIPad ? 515 : 505
-    let cornerRadius: CGFloat = target.isIPad ? 74 : 76
-    let shadowBlur: CGFloat = target.isIPad ? 70 : 54
-    let shadowOffset: CGFloat = target.isIPad ? 28 : 22
-    let shadowAlpha: CGFloat = target.isIPad ? 0.32 : 0.34
-    let strokeWidth: CGFloat = target.isIPad ? 4 : 3
+    let aspect = source.size.width / source.size.height
 
     let output = try renderBitmap(size: canvas) {
         background?.draw(in: NSRect(origin: .zero, size: canvas), angle: -90)
 
-        drawText(
+        // Each element starts below the measured height of the one above, so a
+        // title that wraps pushes everything down instead of overlapping.
+        let titleHeight = drawText(
             item.title,
             canvas: canvas,
-            topY: 145 * scale,
-            width: titleWidth * scale,
-            font: NSFont.systemFont(ofSize: titleSize * scale, weight: .black),
+            topY: layout.top,
+            width: layout.titleWidth,
+            font: NSFont.systemFont(ofSize: layout.s(92), weight: .black),
             color: titleColor,
-            lineHeight: titleLineHeight * scale
+            lineHeight: layout.s(106)
         )
-        drawText(
+        let subtitleTop = layout.top + titleHeight + layout.s(28)
+        let subtitleHeight = drawText(
             item.subtitle,
             canvas: canvas,
-            topY: subtitleTopY * scale,
-            width: subtitleWidth * scale,
-            font: NSFont.systemFont(ofSize: subtitleSize * scale, weight: .semibold),
+            topY: subtitleTop,
+            width: layout.subtitleWidth,
+            font: NSFont.systemFont(ofSize: layout.s(44), weight: .semibold),
             color: subtitleColor,
-            lineHeight: subtitleLineHeight * scale
+            lineHeight: layout.s(56)
         )
 
-        // iPhone captures are tall enough that a fixed width fills the canvas.
-        // An iPad capture is nearly 4:3, so size it to the available height
-        // instead or the lower third of the frame ends up empty.
-        let width: CGFloat
-        if target.isIPad {
-            let available = canvas.height - (insetTopY + 220) * scale
-            let widthToFillHeight = available * source.size.width / source.size.height
-            width = min(canvas.width - 360 * scale, widthToFillHeight)
-        } else {
-            width = insetWidth * scale
-        }
-        let height = width * source.size.height / source.size.width
-        let rect = rectFromTop(
-            canvas: canvas,
-            x: (canvas.width - width) / 2,
-            y: insetTopY * scale,
-            width: width,
-            height: height
-        )
+        let rect = layout.frame(below: subtitleTop + subtitleHeight + layout.s(80), aspect: aspect)
         drawInsetScreenshot(
             source,
             in: rect,
-            cornerRadius: cornerRadius * scale,
-            shadowBlur: shadowBlur * scale,
-            shadowOffset: shadowOffset * scale,
-            shadowAlpha: shadowAlpha,
-            strokeWidth: strokeWidth * scale
+            cornerRadius: rect.width * target.frameCorner,
+            shadowBlur: layout.s(54),
+            shadowOffset: layout.s(22),
+            shadowAlpha: 0.34,
+            strokeWidth: layout.s(3)
         )
     }
 
@@ -529,16 +598,11 @@ func copyAppIcon(to directory: URL, filename: String, width: CGFloat?) throws {
 
     let destination = directory.appendingPathComponent(filename)
 
-    guard let width else {
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
-        }
-        try FileManager.default.copyItem(at: source, to: destination)
-        return
-    }
-
+    // Re-encoded rather than copied, even at full size, so the alpha channel
+    // the asset catalog's PNG carries is dropped.
     let icon = try loadImage(source)
-    let size = NSSize(width: width, height: width)
+    let side = width ?? pixelSize(of: icon).width
+    let size = NSSize(width: side, height: side)
     let scaled = try renderBitmap(size: size) {
         icon.draw(
             in: NSRect(origin: .zero, size: size),
@@ -552,37 +616,59 @@ func copyAppIcon(to directory: URL, filename: String, width: CGFloat?) throws {
 
 // MARK: - Generated inventory
 
-func writeReadme(sourceDescription: String) throws {
-    let formatter = DateFormatter()
-    formatter.dateFormat = "yyyy-MM-dd"
-    formatter.timeZone = TimeZone(identifier: "UTC")
+struct TargetResult {
+    let target: MarketingCopy.Target
+    /// Why the target was not rendered; nil when it was.
+    let problem: String?
+    let imageCount: Int
+    /// Directories its captures came from, relative to the project root.
+    let sourceDirectories: [String]
+}
 
-    let inventory = copy.targets.map { target -> String in
-        var lines: [String] = []
-        if let plain = target.plainDirectory {
-            lines.append("- `\(plain)/`: exact-size, upload-ready screenshots at `\(target.acceptedDimensions)`.")
+func relativePath(_ url: URL) -> String {
+    let root = projectRoot.standardizedFileURL.path + "/"
+    let path = url.standardizedFileURL.path
+    return path.hasPrefix(root) ? String(path.dropFirst(root.count)) : path
+}
+
+func writeReadme(results: [TargetResult]) throws {
+    let date = Date.now.formatted(.iso8601.year().month().day())
+
+    var sources: [String] = []
+    for directory in results.flatMap(\.sourceDirectories) where !sources.contains(directory) {
+        sources.append(directory)
+    }
+    let sourceDescription = sources.isEmpty
+        ? "no captures"
+        : "captures in " + sources.map { "`\($0)`" }.joined(separator: " and ")
+
+    var rows: [String] = []
+    for result in results {
+        let target = result.target
+        let status = result.problem == nil ? "rendered (\(result.imageCount))" : "**missing**"
+        let folders = [target.plainDirectory, target.showcaseDirectory].compactMap { $0 }
+        for folder in folders {
+            let kind = folder == target.plainDirectory ? "bare" : "captioned"
+            rows.append("| `\(folder)/` | \(target.displayName), \(kind) | `\(target.acceptedDimensions)` | \(status) | \(target.requirement) |")
         }
-        let count = target.limit.map { " (\($0) images)" } ?? ""
-        lines.append("- `\(target.showcaseDirectory)/`: captioned App Store screenshots at `\(target.acceptedDimensions)`\(count).")
-        return lines.joined(separator: "\n")
-    }.joined(separator: "\n")
-
-    let accepted = copy.targets
-        .map { "`\($0.acceptedDimensions)` for \($0.displayName) displays" }
-        .joined(separator: ", ")
+    }
 
     let readme = """
     # Tapper App Store Assets
 
-    Generated from \(sourceDescription) on \(formatter.string(from: Date())).
+    Generated from \(sourceDescription) on \(date).
 
     **This directory is generated — do not edit it by hand.** Every run replaces
-    its entire contents. Captions and palettes live in `Marketing/copy.json`.
+    its entire contents. Captions, palettes, and sizes live in `Marketing/copy.json`.
 
     ## Contents
 
-    - `AppIcon-1024.png`: copied from the app icon asset catalog.
-    \(inventory)
+    | Folder | Size | Pixels | Status | Requirement |
+    | --- | --- | --- | --- | --- |
+    \(rows.joined(separator: "\n"))
+
+    `AppIcon-1024.png` is copied from the app icon asset catalog. Every image is
+    saved without an alpha channel, which App Store Connect requires.
 
     ## Refreshing
 
@@ -591,7 +677,8 @@ func writeReadme(sourceDescription: String) throws {
     bundle exec fastlane marketing     # re-render from existing captures
     ```
 
-    Apple currently accepts \(accepted).
+    The iPhone Duo inner display cannot be captured automatically; see
+    `docs/SCREENSHOTS.md`.
 
     """
     try readme.write(to: outputRoot.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
@@ -599,86 +686,130 @@ func writeReadme(sourceDescription: String) throws {
 
 // MARK: - Main
 
+struct RenderedTarget {
+    let captures: [ResolvedCapture]
+    let showcases: [NSBitmapImageRep]
+}
+
+func render(target: MarketingCopy.Target) throws -> RenderedTarget {
+    let items = target.limit.map { Array(copy.screenshots.prefix($0)) } ?? copy.screenshots
+    let captures = try resolveCaptures(for: target, items: items)
+
+    for capture in captures where pixelSize(of: capture.image) != target.size {
+        let actual = pixelSize(of: capture.image)
+        warn("\(capture.url.lastPathComponent) is \(Int(actual.width))x\(Int(actual.height)), not \(target.acceptedDimensions); the plain render will be cropped.")
+    }
+
+    let showcaseDirectory = outputRoot.appendingPathComponent(target.showcaseDirectory, isDirectory: true)
+    try removeAndCreateDirectory(showcaseDirectory)
+
+    var plainDirectory: URL?
+    if let plain = target.plainDirectory {
+        let directory = outputRoot.appendingPathComponent(plain, isDirectory: true)
+        try removeAndCreateDirectory(directory)
+        plainDirectory = directory
+    }
+
+    var showcases: [NSBitmapImageRep] = []
+    for capture in captures {
+        if let plainDirectory {
+            try renderPlain(
+                source: capture.image,
+                target: target,
+                to: plainDirectory.appendingPathComponent(capture.item.plainFilename)
+            )
+        }
+        showcases.append(try renderShowcase(
+            source: capture.image,
+            item: capture.item,
+            target: target,
+            to: showcaseDirectory.appendingPathComponent(capture.item.showcaseFilename)
+        ))
+    }
+    return RenderedTarget(captures: captures, showcases: showcases)
+}
+
+/// Mirrors fresh captures into `AppStoreSimulatorCaptures/` as
+/// `<captureName>-<id>.png`, so `fastlane marketing` can re-render every size
+/// offline from committed files.
+func mirrorToCommittedCaptures(_ captures: [ResolvedCapture], target: MarketingCopy.Target) throws {
+    let committedPath = legacyCaptureRoot.standardizedFileURL.path
+    try FileManager.default.createDirectory(at: legacyCaptureRoot, withIntermediateDirectories: true)
+
+    for capture in captures where capture.url.deletingLastPathComponent().standardizedFileURL.path != committedPath {
+        let mirrored = legacyCaptureRoot.appendingPathComponent(target.captureFilename(for: capture.item))
+        if FileManager.default.fileExists(atPath: mirrored.path) {
+            try FileManager.default.removeItem(at: mirrored)
+        }
+        try FileManager.default.copyItem(at: capture.url, to: mirrored)
+    }
+}
+
+func renderReadmeArtwork(_ rendered: RenderedTarget) throws {
+    try removeAndCreateDirectory(docsAssetRoot)
+    try renderHero(sources: rendered.captures.map(\.image), to: docsAssetRoot.appendingPathComponent("hero.png"))
+    try copyAppIcon(to: docsAssetRoot, filename: "app-icon.png", width: 256)
+    for (index, showcase) in rendered.showcases.enumerated() {
+        let filename = String(format: "feature-%02d.png", index + 1)
+        try saveScaledCopy(of: showcase, width: 620, to: docsAssetRoot.appendingPathComponent(filename))
+    }
+    print("Generated README artwork in \(docsAssetRoot.path)")
+}
+
 func generate() throws {
-    let usingFastlaneCaptures = FileManager.default.fileExists(atPath: fastlaneCaptureRoot.path)
-    let sourceDescription = usingFastlaneCaptures
-        ? "fastlane snapshot captures in `fastlane/screenshots/en-US`"
-        : "committed captures in `AppStoreSimulatorCaptures`"
+    guard copy.targets.contains(where: { $0.readmeArtwork == true }) else {
+        throw GenerationError(message: "No target in Marketing/copy.json sets `readmeArtwork`, so there is no source for the README artwork.")
+    }
 
     try removeAndCreateDirectory(outputRoot)
-    try removeAndCreateDirectory(docsAssetRoot)
 
-    var heroSources: [NSImage] = []
-    var featureBitmaps: [(String, NSBitmapImageRep)] = []
+    var results: [TargetResult] = []
+    var readmeSource: RenderedTarget?
 
     for target in copy.targets {
-        let showcaseDirectory = outputRoot.appendingPathComponent(target.showcaseDirectory, isDirectory: true)
-        try FileManager.default.createDirectory(at: showcaseDirectory, withIntermediateDirectories: true)
-
-        var plainDirectory: URL?
-        if let plain = target.plainDirectory {
-            let directory = outputRoot.appendingPathComponent(plain, isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            plainDirectory = directory
-        }
-
-        let items = target.limit.map { Array(copy.screenshots.prefix($0)) } ?? copy.screenshots
-
-        for item in items {
-            let inputURL = try sourceURL(for: item, target: target)
-            let source = try loadImage(inputURL)
-
-            if let plainDirectory {
-                try renderPlain(
-                    source: source,
-                    target: target,
-                    to: plainDirectory.appendingPathComponent(item.plainFilename)
-                )
+        do {
+            let rendered = try render(target: target)
+            try mirrorToCommittedCaptures(rendered.captures, target: target)
+            if target.readmeArtwork == true {
+                readmeSource = rendered
             }
 
-            let showcase = try renderShowcase(
-                source: source,
-                item: item,
-                target: target,
-                to: showcaseDirectory.appendingPathComponent(item.showcaseFilename)
-            )
-
-            // The 6.9-inch pass doubles as the source for README artwork and for
-            // the committed captures that let `fastlane marketing` run offline.
-            if target.mirrorsToLegacyCaptures == true {
-                heroSources.append(source)
-                featureBitmaps.append((item.id, showcase))
-
-                if usingFastlaneCaptures {
-                    try FileManager.default.createDirectory(at: legacyCaptureRoot, withIntermediateDirectories: true)
-                    let mirrored = legacyCaptureRoot.appendingPathComponent(item.plainFilename)
-                    if FileManager.default.fileExists(atPath: mirrored.path) {
-                        try FileManager.default.removeItem(at: mirrored)
-                    }
-                    try FileManager.default.copyItem(at: inputURL, to: mirrored)
-                }
+            var sources: [String] = []
+            for capture in rendered.captures {
+                let directory = relativePath(capture.url.deletingLastPathComponent())
+                if !sources.contains(directory) { sources.append(directory) }
             }
+            results.append(TargetResult(target: target, problem: nil, imageCount: rendered.captures.count, sourceDirectories: sources))
+            print("Rendered \(rendered.captures.count) screenshot(s) for \(target.displayName) at \(target.acceptedDimensions)")
+        } catch {
+            results.append(TargetResult(target: target, problem: message(error), imageCount: 0, sourceDirectories: []))
+            print("Skipped \(target.displayName) at \(target.acceptedDimensions): captures missing")
         }
+    }
 
-        print("Rendered \(items.count) screenshot(s) for \(target.displayName) at \(target.acceptedDimensions)")
-}
+    try copyAppIcon(to: outputRoot, filename: "AppIcon-1024.png", width: nil)
+    try writeReadme(results: results)
+    print("Generated App Store assets in \(outputRoot.path)")
 
-guard !heroSources.isEmpty else {
-    throw GenerationError(message: "No target is marked `mirrorsToLegacyCaptures`, so there is no source for README artwork.")
-}
+    // Left untouched when its source size is missing, rather than wiped.
+    if let readmeSource {
+        try renderReadmeArtwork(readmeSource)
+    } else {
+        warn("README artwork in \(docsAssetRoot.path) was not regenerated because its source size is missing.")
+    }
 
-try copyAppIcon(to: outputRoot, filename: "AppIcon-1024.png", width: nil)
-try writeReadme(sourceDescription: sourceDescription)
-
-try renderHero(sources: heroSources, to: docsAssetRoot.appendingPathComponent("hero.png"))
-try copyAppIcon(to: docsAssetRoot, filename: "app-icon.png", width: 256)
-for (index, entry) in featureBitmaps.enumerated() {
-    let filename = String(format: "feature-%02d.png", index + 1)
-    try saveScaledCopy(of: entry.1, width: 620, to: docsAssetRoot.appendingPathComponent(filename))
-}
-
-print("Generated App Store assets in \(outputRoot.path)")
-print("Generated README artwork in \(docsAssetRoot.path)")
+    let missing = results.filter { $0.problem != nil }
+    guard missing.isEmpty else {
+        for result in missing {
+            let target = result.target
+            warn("""
+                \(target.displayName) (\(target.acceptedDimensions)) was not rendered.
+                  \(target.requirement)
+                  \(result.problem ?? "")
+                """)
+        }
+        throw GenerationError(message: "\(missing.count) of \(results.count) App Store sizes are missing; see the warnings above.")
+    }
 }
 
 do {

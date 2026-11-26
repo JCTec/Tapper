@@ -11,6 +11,22 @@ Entries below 1.0 are reconstructed from git history and are dated by commit.
 
 ### Changed
 
+- **Screenshot sizes follow App Store Connect's current specifications.**
+  Captures now run on iPhone 17 Pro Max (Dynamic Island large), iPhone 17 Pro
+  (Dynamic Island medium, the one required iPhone size), iPhone Duo (outer
+  display), and iPad Pro 13-inch (M5). The iPhone 11 Pro Max 6.5-inch set is
+  dropped. The iPhone Duo inner display is captured by hand. The iPad pass only
+  runs when the app targets iPad.
+- Rendered screenshots no longer carry an alpha channel, which App Store
+  Connect rejects.
+- The renderer uses one layout for every canvas shape and stacks the subtitle
+  below the measured title height. Each size renders on its own. A missing size
+  is marked in the generated README and makes the run exit 1, but the other
+  sizes are still written.
+- `Marketing/copy.json` targets use `captureName`, `requirement`, and
+  `frameCorner` in place of `sourceDevice` and `style`. Committed captures are
+  named `<captureName>-<id>.png`.
+
 - **License changed from MIT to
   [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).** The project
   stays free to use, modify, and share for noncommercial purposes with

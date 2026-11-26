@@ -1,7 +1,7 @@
 name: Marketing screenshots
 
 # Deliberately not run on every pull request: capturing four screens across
-# three simulators takes far longer than the test suite. Trigger it by hand
+# four simulators takes far longer than the test suite. Trigger it by hand
 # from the Actions tab, or let a release tag do it.
 on:
   workflow_dispatch:

@@ -16,16 +16,19 @@ TEST_OUTPUT = "./fastlane/test_output".freeze
 
 # Marketing captures are pinned to these devices because each one renders at an
 # App Store upload size, so the renderer never upscales. Keep in sync with the
-# `sourceDevice` values in Marketing/copy.json and with fastlane/Snapfile.
+# `captureName` values in Marketing/copy.json and with fastlane/Snapfile.
 #
-#   iPhone 16 Pro Max     1320x2868   6.9-inch
-#   iPhone 11 Pro Max     1242x2688   6.5-inch
-#   iPad Pro 13-inch (M4) 2064x2752   13-inch
-MARKETING_DEVICES = [
-  "iPhone 16 Pro Max",
-  "iPhone 11 Pro Max",
-  "iPad Pro 13-inch (M4)"
-].freeze
+#   iPhone 17 Pro Max      1320x2868   iPhone with Dynamic Island (large)
+#   iPhone 17 Pro          1206x2622   iPhone with Dynamic Island (medium), the required one
+#   iPhone Duo             1398x2034   iPhone Duo outer (required from April 2027, iOS 27.1 SDK)
+#   iPad Pro 13-inch (M5)  2064x2752   iPad 13-inch
+#
+# iPhone Duo inner (2007x2853) cannot be automated: XCUIAutomation and simctl
+# cannot unfold the simulator. See "iPhone Duo inner screen" in docs/SCREENSHOTS.md.
+IPHONE_DEVICES = ["iPhone 17 Pro Max", "iPhone 17 Pro", "iPhone Duo"].freeze
+IPAD_DEVICES = ["iPad Pro 13-inch (M5)"].freeze
+
+ROOT = File.expand_path("..", __dir__)
 
 # Tests just need any iPhone, so resolve one that actually exists rather than
 # hardcoding a name that varies with the installed Xcode.
@@ -35,6 +38,15 @@ PREFERRED_TEST_DEVICES = [
   "iPhone 16 Pro",
   "iPhone 15"
 ].freeze
+
+# An iPhone-only app still installs on an iPad simulator in compatibility mode,
+# which would produce "iPad" screenshots of the iPhone layout. App Store Connect
+# only takes iPad screenshots of a real iPad interface (Guideline 2.3.3).
+def app_supports_ipad?
+  settings = `xcodebuild -project #{File.join(ROOT, PROJECT).shellescape} -target #{SCHEME.shellescape} -showBuildSettings 2>/dev/null`
+  family = settings[/^\s*TARGETED_DEVICE_FAMILY = (.+)$/, 1].to_s
+  family.split(",").map(&:strip).include?("2")
+end
 
 def available_simulator_names
   json = JSON.parse(`xcrun simctl list devices available --json`)
@@ -86,7 +98,7 @@ platform :ios do
   desc "Create any missing marketing simulator so screenshots are reproducible"
   lane :prepare_simulators do
     available = available_simulator_names
-    missing = MARKETING_DEVICES.reject { |name| available.include?(name) }
+    missing = (IPHONE_DEVICES + IPAD_DEVICES).reject { |name| available.include?(name) }
 
     if missing.empty?
       UI.message("All marketing simulators are present.")
@@ -126,10 +138,23 @@ platform :ios do
     ))
   end
 
+  desc "Capture raw screenshots: iPhones first, then the iPad if the app supports it"
+  lane :capture_screens do
+    capture_screenshots(devices: IPHONE_DEVICES)
+
+    if app_supports_ipad?
+      # The iPhone pass cleared the output folder; keep its captures.
+      capture_screenshots(devices: IPAD_DEVICES, clear_previous_screenshots: false)
+    else
+      UI.important("Skipping iPad 13-inch: the app is iPhone-only (TARGETED_DEVICE_FAMILY). " \
+                   "App Store Connect only takes iPad screenshots of an iPad interface.")
+    end
+  end
+
   desc "Capture simulator screenshots and render the branded marketing assets"
   lane :screenshots do
     prepare_simulators
-    capture_screenshots
+    capture_screens
     marketing
   end
 

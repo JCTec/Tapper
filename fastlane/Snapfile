@@ -1,17 +1,22 @@
 # Devices are chosen so each capture is already at an App Store upload size,
 # which means the renderer never has to upscale. Keep these in sync with the
-# `sourceDevice` values in Marketing/copy.json:
+# `captureName` values in Marketing/copy.json and with fastlane/Fastfile:
 #
-#   iPhone 16 Pro Max    1320x2868   6.9-inch
-#   iPhone 11 Pro Max    1242x2688   6.5-inch
-#   iPad Pro 13-inch     2064x2752   13-inch
+#   iPhone 17 Pro Max    1320x2868   iPhone with Dynamic Island (large)
+#   iPhone 17 Pro        1206x2622   iPhone with Dynamic Island (medium), required
+#   iPhone Duo           1398x2034   iPhone Duo outer
+#
+# The iPad (iPad Pro 13-inch (M5), 2064x2752) is captured in a second pass by
+# the `capture_screens` lane, and only when the app targets iPad. The lane
+# passes each device list explicitly; this default covers a bare
+# `fastlane snapshot`.
 project("./Tapper.xcodeproj")
 scheme("Tapper")
 
 devices([
-  "iPhone 16 Pro Max",
-  "iPhone 11 Pro Max",
-  "iPad Pro 13-inch (M4)"
+  "iPhone 17 Pro Max",
+  "iPhone 17 Pro",
+  "iPhone Duo"
 ])
 
 languages(["en-US"])

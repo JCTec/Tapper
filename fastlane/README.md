@@ -47,6 +47,14 @@ Run the TapperUITests bundle, excluding the marketing screenshot run
 
 Run every test bundle (unit + UI), skipping the screenshot run
 
+### ios capture_screens
+
+```sh
+[bundle exec] fastlane ios capture_screens
+```
+
+Capture raw screenshots: iPhones first, then the iPad if the app supports it
+
 ### ios screenshots
 
 ```sh
