@@ -84,6 +84,7 @@ These directories are rewritten wholesale by
 `Scripts/generate_appstore_assets.swift`. Editing them by hand is always lost:
 
 - `AppStoreAssets/` — App Store uploads
+- `InstagramAssets/` — Instagram feed posts
 - `docs/assets/` — README artwork
 - `AppStoreSimulatorCaptures/` — mirrored raw captures
 

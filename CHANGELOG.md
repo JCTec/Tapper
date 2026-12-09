@@ -9,6 +9,13 @@ Entries below 1.0 are reconstructed from git history and are dated by commit.
 
 ## [Unreleased]
 
+### Added
+
+- **Instagram feed posts.** `Scripts/generate_appstore_assets.swift` also
+  renders three 1080 × 1350 posts into `InstagramAssets/`. They have a title
+  only and the screen runs off the bottom edge. The posts are set in the new
+  `instagram` section of `Marketing/copy.json`.
+
 ### Changed
 
 - **Screenshot sizes follow App Store Connect's current specifications.**

@@ -93,7 +93,8 @@ bundle exec fastlane marketing     # re-render from existing captures
 `fastlane snapshot` captures on an iPhone 17 Pro Max, iPhone 17 Pro, iPhone Duo,
 and iPad Pro 13-inch (M5), each already at an App Store upload size, and
 `Scripts/generate_appstore_assets.swift` renders the captioned frames into
-`AppStoreAssets/` plus the artwork in `docs/assets/`. All captions, palettes,
+`AppStoreAssets/`, three Instagram posts into `InstagramAssets/`, plus the
+artwork in `docs/assets/`. All captions, palettes,
 and device targets live in [`Marketing/copy.json`](Marketing/copy.json). See
 [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 

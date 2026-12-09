@@ -50,6 +50,15 @@
     }
   ],
 
+  "instagram": {
+    "$comment": "Square-ish 4:5 feed posts: title only, the screen bleeding off the bottom edge. Each id picks a screenshot above and reuses its title, palette, and showcaseFilename; captures come from sourceTarget.",
+    "directory": "InstagramAssets",
+    "width": 1080,
+    "height": 1350,
+    "sourceTarget": "iPhone-6.9",
+    "screenshots": ["01-dashboard", "02-push-ups", "03-sit-ups"]
+  },
+
   "targets": [
     {
       "id": "iPhone-6.9",

@@ -15,7 +15,7 @@ vendor/bundle/
 
 # fastlane
 # Raw captures are regenerable and large; the rendered assets in
-# AppStoreAssets/ and docs/assets/ are committed instead.
+# AppStoreAssets/, InstagramAssets/, and docs/assets/ are committed instead.
 fastlane/screenshots/
 fastlane/test_output/
 fastlane/report.xml

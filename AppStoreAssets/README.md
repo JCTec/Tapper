@@ -1,6 +1,6 @@
 # Tapper App Store Assets
 
-Generated from captures in `fastlane/screenshots/en-US` on 2026-11-26.
+Generated from captures in `fastlane/screenshots/en-US` on 2026-12-09.
 
 **This directory is generated — do not edit it by hand.** Every run replaces
 its entire contents. Captions, palettes, and sizes live in `Marketing/copy.json`.

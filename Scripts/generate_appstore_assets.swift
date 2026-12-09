@@ -1,6 +1,7 @@
 #!/usr/bin/env swift
 //
-// Renders Tapper's branded App Store screenshots and README artwork.
+// Renders Tapper's branded App Store screenshots, Instagram posts, and README
+// artwork.
 //
 //     swift Scripts/generate_appstore_assets.swift
 //
@@ -20,6 +21,8 @@
 //   SCREENSHOT_INPUT_DIR  where raw captures live (default: search order below)
 //   APPSTORE_OUTPUT_DIR   App Store asset output (default: AppStoreAssets)
 //   DOCS_ASSET_DIR        README artwork output (default: docs/assets)
+//   INSTAGRAM_OUTPUT_DIR  Instagram post output (default: the `instagram.directory`
+//                         in Marketing/copy.json)
 
 import AppKit
 import Foundation
@@ -110,8 +113,22 @@ struct MarketingCopy: Decodable {
         }
     }
 
+    struct Instagram: Decodable {
+        let directory: String
+        let width: CGFloat
+        let height: CGFloat
+        /// The target whose captures are reused; its `frameCorner` rounds the screen.
+        let sourceTarget: String
+        /// Screenshot ids, in posting order. Each reuses that screenshot's
+        /// title, palette, and `showcaseFilename`.
+        let screenshots: [String]
+
+        var size: NSSize { NSSize(width: width, height: height) }
+    }
+
     let app: App
     let screenshots: [Screenshot]
+    let instagram: Instagram
     let targets: [Target]
 }
 
@@ -502,6 +519,104 @@ func renderShowcase(
     return output
 }
 
+// MARK: - Instagram posts
+
+/// A simpler cousin of the showcase: one large title, no subtitle, and a big
+/// screen that runs off the bottom edge so the canvas reads as a banner.
+/// Geometry is designed on the 1080-wide 4:5 canvas and scales with its width.
+func renderInstagramPost(
+    source: NSImage,
+    item: MarketingCopy.Screenshot,
+    frameCorner: CGFloat,
+    canvas: NSSize,
+    to url: URL
+) throws {
+    let scale = canvas.width / 1080
+    func s(_ value: CGFloat) -> CGFloat { value * scale }
+    let titleColor = try color(item.titleColor)
+    let background = try gradient(item.gradient)
+    let aspect = source.size.width / source.size.height
+
+    let output = try renderBitmap(size: canvas) {
+        background?.draw(in: NSRect(origin: .zero, size: canvas), angle: -90)
+
+        let titleTop = s(88)
+        let titleHeight = drawText(
+            item.title,
+            canvas: canvas,
+            topY: titleTop,
+            width: canvas.width * 0.86,
+            font: NSFont.systemFont(ofSize: s(88), weight: .black),
+            color: titleColor,
+            lineHeight: s(100)
+        )
+
+        // Full-height frame, deliberately taller than what is left of the
+        // canvas: the bottom is cut off by the canvas edge.
+        let width = canvas.width * 0.64
+        let rect = rectFromTop(
+            canvas: canvas,
+            x: (canvas.width - width) / 2,
+            y: titleTop + titleHeight + s(60),
+            width: width,
+            height: width / aspect
+        )
+        drawInsetScreenshot(
+            source,
+            in: rect,
+            cornerRadius: width * frameCorner,
+            shadowBlur: s(48),
+            shadowOffset: s(18),
+            shadowAlpha: 0.30,
+            strokeWidth: s(3)
+        )
+    }
+    try savePNG(output, to: url)
+}
+
+func renderInstagram(from rendered: RenderedTarget, sourceTarget: MarketingCopy.Target, to directory: URL) throws {
+    let config = copy.instagram
+    var posts: [(ResolvedCapture, MarketingCopy.Screenshot)] = []
+    for id in config.screenshots {
+        guard let capture = rendered.captures.first(where: { $0.item.id == id }) else {
+            throw GenerationError(message: "Instagram screenshot \"\(id)\" is not among the \(sourceTarget.id) captures; check `instagram.screenshots` in Marketing/copy.json.")
+        }
+        posts.append((capture, capture.item))
+    }
+
+    try removeAndCreateDirectory(directory)
+    for (capture, item) in posts {
+        try renderInstagramPost(
+            source: capture.image,
+            item: item,
+            frameCorner: sourceTarget.frameCorner,
+            canvas: config.size,
+            to: directory.appendingPathComponent(item.showcaseFilename)
+        )
+    }
+
+    let size = "\(Int(config.width))x\(Int(config.height))"
+    let files = posts.map { "- `\($0.1.showcaseFilename)` — \($0.1.title)" }.joined(separator: "\n")
+    let readme = """
+    # Tapper Instagram Posts
+
+    Generated from the \(sourceTarget.displayName) captures on \(Date.now.formatted(.iso8601.year().month().day())).
+
+    **This directory is generated — do not edit it by hand.** Every run replaces
+    its entire contents. Titles, palettes, and the post list live in the
+    `instagram` section of `Marketing/copy.json`.
+
+    \(posts.count) feed posts at `\(size)` (4:5 portrait), in posting order:
+
+    \(files)
+
+    Re-render with `bundle exec fastlane marketing`.
+
+    """
+    try readme.write(to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+    print("Generated \(posts.count) Instagram post(s) at \(size) in \(directory.path)")
+}
+
 // MARK: - README artwork
 
 func renderHero(sources: [NSImage], to url: URL) throws {
@@ -760,11 +875,15 @@ func generate() throws {
     guard copy.targets.contains(where: { $0.readmeArtwork == true }) else {
         throw GenerationError(message: "No target in Marketing/copy.json sets `readmeArtwork`, so there is no source for the README artwork.")
     }
+    guard copy.targets.contains(where: { $0.id == copy.instagram.sourceTarget }) else {
+        throw GenerationError(message: "`instagram.sourceTarget` \"\(copy.instagram.sourceTarget)\" is not a target id in Marketing/copy.json.")
+    }
 
     try removeAndCreateDirectory(outputRoot)
 
     var results: [TargetResult] = []
     var readmeSource: RenderedTarget?
+    var instagramSource: RenderedTarget?
 
     for target in copy.targets {
         do {
@@ -772,6 +891,9 @@ func generate() throws {
             try mirrorToCommittedCaptures(rendered.captures, target: target)
             if target.readmeArtwork == true {
                 readmeSource = rendered
+            }
+            if target.id == copy.instagram.sourceTarget {
+                instagramSource = rendered
             }
 
             var sources: [String] = []
@@ -796,6 +918,13 @@ func generate() throws {
         try renderReadmeArtwork(readmeSource)
     } else {
         warn("README artwork in \(docsAssetRoot.path) was not regenerated because its source size is missing.")
+    }
+
+    let instagramRoot = resolvedDirectory(environment["INSTAGRAM_OUTPUT_DIR"], default: copy.instagram.directory)
+    if let instagramSource, let target = copy.targets.first(where: { $0.id == copy.instagram.sourceTarget }) {
+        try renderInstagram(from: instagramSource, sourceTarget: target, to: instagramRoot)
+    } else {
+        warn("Instagram posts in \(instagramRoot.path) were not regenerated because their source size \"\(copy.instagram.sourceTarget)\" is missing.")
     }
 
     let missing = results.filter { $0.problem != nil }

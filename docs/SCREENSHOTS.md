@@ -1,8 +1,9 @@
 # Screenshots and marketing assets
 
 Every App Store screenshot and every image in the README is generated. Nothing
-is cropped by hand, and no file in `AppStoreAssets/` or `docs/assets/` should
-ever be edited directly — the next run replaces both directories wholesale.
+is cropped by hand, and no file in `AppStoreAssets/`, `InstagramAssets/`, or
+`docs/assets/` should ever be edited directly — the next run replaces each of
+them wholesale.
 
 ## The pipeline
 
@@ -19,6 +20,7 @@ Marketing/copy.json  ──────────►  Scripts/generate_appstor
   captions, palettes, targets         AppKit renderer
         │
         ├──► AppStoreAssets/         upload-ready, plain + captioned, no alpha
+        ├──► InstagramAssets/        3 feed posts, 1080 × 1350
         ├──► docs/assets/            README hero, feature strip, icon
         └──► AppStoreSimulatorCaptures/   committed copies of every capture
 ```
@@ -149,6 +151,19 @@ Every PNG is written without an alpha channel, because App Store Connect
 rejects screenshots with transparency. `sips -g hasAlpha <file>` should print
 `no`.
 
+`InstagramAssets/` — feed posts, 1080 × 1350 (4:5 portrait):
+
+| File | Contents |
+| --- | --- |
+| `01-all-your-counters.png`, `02-tap-to-count.png`, `03-stay-in-flow.png` | Title only, screen running off the bottom edge |
+| `README.md` | Inventory, in posting order |
+
+The posts are configured in the `instagram` section of `Marketing/copy.json`:
+`screenshots` lists the ids to post, in order, and each reuses that
+screenshot's title, gradient, and `showcaseFilename`. Captures come from
+`sourceTarget` (the 6.9-inch iPhone). If that size is missing, the folder is
+left as it was and the run prints a warning.
+
 `docs/assets/` — README artwork:
 
 | File | Purpose |
@@ -174,12 +189,16 @@ screen is 71.7% of the canvas width, or narrower when that would not fit below
 the captions, as on the iPad and the squat Duo outer canvas. Its corner radius
 is the target's `frameCorner` multiplied by the frame width.
 
+Instagram posts drop the subtitle and draw the screen at 64% of the canvas
+width at full height, so the canvas edge cuts off its bottom. The counter
+controls stay in view.
+
 Plain renders use aspect fill. A capture of the wrong size gets cropped and
 prints a warning; it is never stretched.
 
 ## Environment overrides
 
-The script honours four variables, mainly for CI:
+The script honours five variables, mainly for CI:
 
 | Variable | Default |
 | --- | --- |
@@ -187,6 +206,7 @@ The script honours four variables, mainly for CI:
 | `SCREENSHOT_INPUT_DIR` | searched first, then `fastlane/screenshots/en-US`, then `AppStoreSimulatorCaptures` |
 | `APPSTORE_OUTPUT_DIR` | `AppStoreAssets` |
 | `DOCS_ASSET_DIR` | `docs/assets` |
+| `INSTAGRAM_OUTPUT_DIR` | `instagram.directory` in `Marketing/copy.json` (`InstagramAssets`) |
 
 Every directory uses the same `<captureName>-<id>.png` naming. If a size's
 captures can't be found, the script prints the directories it searched and

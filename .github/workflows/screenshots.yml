@@ -47,6 +47,13 @@ jobs:
           path: AppStoreAssets
           retention-days: 30
 
+      - name: Upload Instagram posts
+        uses: actions/upload-artifact@v4
+        with:
+          name: instagram-posts
+          path: InstagramAssets
+          retention-days: 30
+
       - name: Upload README artwork
         uses: actions/upload-artifact@v4
         with:
